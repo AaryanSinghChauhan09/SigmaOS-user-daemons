@@ -1,240 +1,157 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
-//! SigmaOS-user-daemons: user daemons component model.
+//! SigmaOS-user-daemons — fleet-wide per-user daemon inventory.
 //!
-//! Real implementation: daemons, events, validation, deterministic storage.
-//! Replaces the placeholder stub.
+//! Enumerates users with running user managers (/run/user/<uid>),
+//! linger flags, and per-user unit counts.
 
 use std::collections::BTreeMap;
-use std::fmt;
+use std::path::Path;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Daemon {
-    pub id: String,
+#[derive(Debug, Clone)]
+pub struct UserDaemon {
     pub name: String,
-    pub kind: String,
-    pub detail: String,
+    pub uid: u32,
+    pub runtime_dir: String,
+    pub manager_running: bool,
+    pub linger: bool,
+    pub unit_count: usize,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Event {
-    pub id: String,
-    pub subject: String,
-    pub detail: String,
-    pub timestamp: u64,
+/// List users from /etc/passwd (uid >= 1000 or named system users
+/// excluded by caller filter).
+pub fn parse_passwd(text: &str) -> Vec<(String, u32)> {
+    text.lines()
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        .filter_map(|l| {
+            let f: Vec<&str> = l.split(':').collect();
+            if f.len() < 3 {
+                return None;
+            }
+            Some((f[0].to_string(), f[2].parse().unwrap_or(0)))
+        })
+        .collect()
 }
 
-#[derive(Debug)]
-pub enum UserDaemonsError {
-    EmptyDaemonName,
-    DuplicateDaemon(String),
-    EmptyEventSubject,
-    Io(std::io::Error),
-    CorruptLine(usize),
-}
-
-impl fmt::Display for UserDaemonsError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::EmptyDaemonName => write!(f, "daemon name must not be empty"),
-            Self::DuplicateDaemon(id) => write!(f, "duplicate daemon {:?}", id),
-            Self::EmptyEventSubject => write!(f, "event subject must not be empty"),
-            Self::Io(e) => write!(f, "io error: {e}"),
-            Self::CorruptLine(n) => write!(f, "corrupt store line {n}"),
-        }
-    }
-}
-
-impl std::error::Error for UserDaemonsError {}
-
-pub struct UserDaemons {
-    pub name: String,
-    daemons: BTreeMap<String, Daemon>,
-    events: BTreeMap<String, Event>,
-}
-
-impl UserDaemons {
-    pub fn new(name: impl Into<String>) -> Self {
-        Self {
-            name: name.into(),
-            daemons: BTreeMap::new(),
-            events: BTreeMap::new(),
-        }
-    }
-
-    pub fn add_daemon(&mut self, item: Daemon) -> Result<(), UserDaemonsError> {
-        if item.name.trim().is_empty() {
-            return Err(UserDaemonsError::EmptyDaemonName);
-        }
-        let id = item.id.clone();
-        if self.daemons.contains_key(&id) {
-            return Err(UserDaemonsError::DuplicateDaemon(id.clone()));
-        }
-        self.daemons.insert(id, item);
-        Ok(())
-    }
-
-    pub fn daemon_count(&self) -> usize {
-        self.daemons.len()
-    }
-
-    pub fn get_daemon(&self, id: &str) -> Option<&Daemon> {
-        self.daemons.get(id)
-    }
-
-    pub fn add_event(&mut self, event: Event) -> Result<(), UserDaemonsError> {
-        if event.subject.trim().is_empty() {
-            return Err(UserDaemonsError::EmptyEventSubject);
-        }
-        self.events.insert(event.id.clone(), event);
-        Ok(())
-    }
-
-    pub fn event_count(&self) -> usize {
-        self.events.len()
-    }
-
-    pub fn get_event(&self, id: &str) -> Option<&Event> {
-        self.events.get(id)
-    }
-    /// Iterate all items in deterministic (id-sorted) order.
-    pub fn daemons(&self) -> impl Iterator<Item = &Daemon> {
-        self.daemons.values()
-    }
-
-    /// Iterate all events in deterministic (id-sorted) order.
-    pub fn events(&self) -> impl Iterator<Item = &Event> {
-        self.events.values()
-    }
-
-    /// Persist items and events to `path` in a tab-separated text format.
-    /// Field tabs/newlines are flattened to spaces on write.
-    pub fn save_to(&self, path: &std::path::Path) -> std::io::Result<()> {
-        let flat = |s: &str| s.replace(['\t', '\n', '\r'], " ");
-        let mut out = String::new();
-        for it in self.daemons.values() {
-            out.push_str(&format!(
-                "M\t{}\t{}\t{}\t{}\n",
-                flat(&it.id),
-                flat(&it.name),
-                flat(&it.kind),
-                flat(&it.detail)
-            ));
-        }
-        for e in self.events.values() {
-            out.push_str(&format!(
-                "E\t{}\t{}\t{}\t{}\n",
-                flat(&e.id),
-                flat(&e.subject),
-                flat(&e.detail),
-                e.timestamp
-            ));
-        }
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        std::fs::write(path, out)
-    }
-
-    /// Load items and events previously written by `save_to`.
-    /// Missing files yield an empty store; malformed lines are rejected.
-    pub fn load_from(path: &std::path::Path) -> Result<Self, UserDaemonsError> {
-        let mut store = Self::new("default");
-        let text = match std::fs::read_to_string(path) {
-            Ok(t) => t,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(store),
-            Err(e) => return Err(UserDaemonsError::Io(e)),
-        };
-        for (lineno, line) in text.lines().enumerate() {
-            let bad = || UserDaemonsError::CorruptLine(lineno + 1);
-            let fields: Vec<&str> = line.split('\t').collect();
-            match fields.as_slice() {
-                ["M", id, name, kind, detail] => {
-                    store
-                        .add_daemon(Daemon {
-                            id: (*id).into(),
-                            name: (*name).into(),
-                            kind: (*kind).into(),
-                            detail: (*detail).into(),
-                        })
-                        .map_err(|_| bad())?;
-                }
-                ["E", id, subject, detail, ts] => {
-                    let timestamp = ts.parse::<u64>().map_err(|_| bad())?;
-                    store
-                        .add_event(Event {
-                            id: (*id).into(),
-                            subject: (*subject).into(),
-                            detail: (*detail).into(),
-                            timestamp,
-                        })
-                        .map_err(|_| bad())?;
-                }
-                _ => return Err(bad()),
+/// Count unit files in a user's unit dirs.
+pub fn count_units(dirs: &[std::path::PathBuf]) -> usize {
+    let mut names = std::collections::BTreeSet::new();
+    for d in dirs {
+        if let Ok(rd) = std::fs::read_dir(d) {
+            for e in rd.flatten() {
+                names.insert(e.file_name().to_string_lossy().into_owned());
             }
         }
-        Ok(store)
     }
+    names.len()
+}
+
+/// Build UserDaemon records for all users under `root`.
+/// root/etc/passwd, root/run/user/<uid>, root/var/lib/systemd/linger.
+pub fn inventory(root: &Path, min_uid: u32) -> Vec<UserDaemon> {
+    let pw = std::fs::read_to_string(root.join("etc/passwd"))
+        .map(|t| parse_passwd(&t))
+        .unwrap_or_default();
+    let mut out = Vec::new();
+    for (name, uid) in pw {
+        if uid < min_uid {
+            continue;
+        }
+        let rt = root.join(format!("run/user/{uid}"));
+        let running = rt.join("bus").exists();
+        let linger = root.join("var/lib/systemd/linger").join(&name).exists();
+        let unit_count = if running {
+            count_units(&[
+                rt.join(".config/systemd/user"),
+                root.join("etc/systemd/user"),
+                root.join("usr/lib/systemd/user"),
+            ])
+        } else {
+            0
+        };
+        out.push(UserDaemon {
+            name,
+            uid,
+            runtime_dir: format!("/run/user/{uid}"),
+            manager_running: running,
+            linger,
+            unit_count,
+        });
+    }
+    out.sort_by_key(|u| u.uid);
+    out
+}
+
+/// Users with linger enabled but no running manager (idle linger).
+pub fn idle_linger(users: &[UserDaemon]) -> Vec<&UserDaemon> {
+    users
+        .iter()
+        .filter(|u| u.linger && !u.manager_running)
+        .collect()
+}
+
+/// Summary counts.
+pub fn summary(users: &[UserDaemon]) -> BTreeMap<&'static str, usize> {
+    let mut m = BTreeMap::new();
+    *m.entry("total").or_insert(0) += users.len();
+    *m.entry("running").or_insert(0) += users.iter().filter(|u| u.manager_running).count();
+    *m.entry("linger").or_insert(0) += users.iter().filter(|u| u.linger).count();
+    *m.entry("idle_linger").or_insert(0) += idle_linger(users).len();
+    m
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn sample_daemon(id: &str, name: &str) -> Daemon {
-        Daemon {
-            id: id.into(),
-            name: name.into(),
-            kind: "default".into(),
-            detail: String::new(),
-        }
+    #[test]
+    fn passwd_parse() {
+        let t = "root:x:0:0:root:/root:/bin/bash\nalice:x:1000:1000::/home/a:/bin/bash\n";
+        let v = parse_passwd(t);
+        assert_eq!(v.len(), 2);
+        assert_eq!(v[1], ("alice".to_string(), 1000));
     }
 
     #[test]
-    fn test_create() {
-        let m = UserDaemons::new("UserDaemons");
-        assert_eq!(m.name, "UserDaemons");
-        assert_eq!(m.daemon_count(), 0);
-        assert_eq!(m.event_count(), 0);
+    fn inventory_fixtures() {
+        let root = std::env::temp_dir().join(format!("sigmaos-uds-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("etc")).unwrap();
+        std::fs::create_dir_all(root.join("run/user/1000")).unwrap();
+        std::fs::create_dir_all(root.join("var/lib/systemd/linger")).unwrap();
+        std::fs::write(
+            root.join("etc/passwd"),
+            "root:x:0:0::/root:/bin/bash\nalice:x:1000:1000::/home/a:/bin/bash\n",
+        )
+        .unwrap();
+        std::fs::write(root.join("run/user/1000/bus"), "").unwrap();
+        std::fs::write(root.join("var/lib/systemd/linger/alice"), "").unwrap();
+        let v = inventory(&root, 1000);
+        assert_eq!(v.len(), 1);
+        assert!(v[0].manager_running);
+        assert!(v[0].linger);
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
-    fn test_add_daemon() {
-        let mut m = UserDaemons::new("UserDaemons");
-        m.add_daemon(sample_daemon("a1", "Alpha")).unwrap();
-        assert_eq!(m.daemon_count(), 1);
-        assert!(m.get_daemon("a1").is_some());
-    }
-
-    #[test]
-    fn test_empty_name_rejected() {
-        let mut m = UserDaemons::new("UserDaemons");
-        assert!(m.add_daemon(sample_daemon("x", "   ")).is_err());
-    }
-
-    #[test]
-    fn test_duplicate_rejected() {
-        let mut m = UserDaemons::new("UserDaemons");
-        m.add_daemon(sample_daemon("x", "One")).unwrap();
-        assert!(m.add_daemon(sample_daemon("x", "Two")).is_err());
-    }
-
-    #[test]
-    fn test_event_validation() {
-        let mut m = UserDaemons::new("UserDaemons");
-        let bad = Event {
-            id: "e1".into(),
-            subject: "".into(),
-            detail: String::new(),
-            timestamp: 0,
-        };
-        assert!(m.add_event(bad).is_err());
-        let good = Event {
-            id: "e1".into(),
-            subject: "boot".into(),
-            detail: String::new(),
-            timestamp: 1,
-        };
-        m.add_event(good).unwrap();
-        assert_eq!(m.event_count(), 1);
+    fn idle_linger_detection() {
+        let users = vec![
+            UserDaemon {
+                name: "a".into(),
+                uid: 1,
+                runtime_dir: String::new(),
+                manager_running: false,
+                linger: true,
+                unit_count: 0,
+            },
+            UserDaemon {
+                name: "b".into(),
+                uid: 2,
+                runtime_dir: String::new(),
+                manager_running: true,
+                linger: true,
+                unit_count: 0,
+            },
+        ];
+        let idle = idle_linger(&users);
+        assert_eq!(idle.len(), 1);
+        assert_eq!(idle[0].name, "a");
     }
 }
