@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 //! SigmaOS-user-daemons — fleet-wide per-user daemon inventory.
 //!
 //! Enumerates users with running user managers (/run/user/<uid>),
