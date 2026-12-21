@@ -3,7 +3,7 @@ name = "SigmaOS-user-daemons"
 tier = 2
 stability = "beta"
 language = "rust"
-description = "User daemons component for SigmaOS"
+description = "fleet-wide per-user daemon inventory"
 upstream = []
 
 [contract]
