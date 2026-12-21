@@ -1,6 +1,6 @@
 # SigmaOS-user-daemons Component Wiki
 
-User daemons component for SigmaOS
+fleet-wide per-user daemon inventory
 
 ## Component contract
 
