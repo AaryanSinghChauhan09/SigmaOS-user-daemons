@@ -7,7 +7,7 @@ description = "fleet-wide per-user daemon inventory"
 upstream = []
 
 [contract]
-provides = ["component"]
+provides = ["sigmaos-user-daemons"]
 depends_on = ["SigmaOS-system"]
 
 [maturity]
