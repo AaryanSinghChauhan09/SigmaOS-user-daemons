@@ -1,6 +1,6 @@
 # SigmaOS-user-daemons
 
-- **Description:** User daemons component for SigmaOS
+- **Description:** fleet-wide per-user daemon inventory
 - **Language:** rust · **Maturity:** Implemented
 - **Implementation:** Rust crate — 2 source file(s), ~210 non-empty LOC
 - **Tests:** `tests/` present
