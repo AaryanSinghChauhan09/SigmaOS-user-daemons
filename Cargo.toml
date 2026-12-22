@@ -3,7 +3,7 @@ name = "SigmaOS-user-daemons"
 version = "0.1.0"
 edition = "2021"
 license = "GPL-3.0-or-later"
-description = "SigmaOS user-daemons component"
+description = "fleet-wide per-user daemon inventory"
 
 [lib]
 name = "user_daemons"
