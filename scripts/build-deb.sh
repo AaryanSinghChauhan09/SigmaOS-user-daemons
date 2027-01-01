@@ -89,7 +89,7 @@ Section: utils
 Priority: optional
 Depends: libc6
 Description: fleet-wide per-user daemon inventory
- fleet-wide per-user daemon inventory
+ SigmaOS component: fleet-wide per-user daemon inventory
 CTL
 
 PKG_DESC="$(sed -n 's/^Description: //p' "${STAGE}/DEBIAN/control" | head -1)"
