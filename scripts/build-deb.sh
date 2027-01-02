@@ -61,7 +61,7 @@ trap 'rm -rf "$STAGE"' EXIT
 mkdir -p "${STAGE}/DEBIAN" \
          "${STAGE}/usr/bin" \
          "${STAGE}/usr/share/doc/sigmaos-user-daemons"
-install -m 755 "target/${TARGET_SUBDIR}${PROFILE}/SigmaOS-user-daemons" \
+install -m 755 "target/${TARGET_SUBDIR}${PROFILE}/SigmaOS_user_daemons" \
         "${STAGE}/usr/bin/sigmaos-user-daemons"
 install -m 644 debian/copyright \
         "${STAGE}/usr/share/doc/sigmaos-user-daemons/copyright"
