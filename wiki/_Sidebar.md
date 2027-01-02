@@ -1,6 +1,7 @@
 ## SigmaOS-user-daemons
 
 - [Home](Home.md)
+- [Development-Plan](Development-Plan.md) — SigmaOS-user-daemons — Development Plan
 - [user-daemons_Wiki](user-daemons_Wiki.md) — SigmaOS-user-daemons Component Wiki
 
 ## Fleet
